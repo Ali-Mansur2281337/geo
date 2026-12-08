@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoAlert v3 — Локальная система экстренного оповещения</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>GeoAlert v3</h1>
+        <p>Локальная система экстренного оповещения и поиска по городу и району</p>
+      </div>
+      <div class="topbar-right">
+        {% if current_user %}
+          <span class="user-pill">
+            {{ current_user.username }} —
+            {% if current_user.role == 'operator' %}
+              Оператор
+            {% else %}
+              Пользователь
+            {% endif %}
+          </span>
+          <form action="{{ url_for('logout') }}" method="post" class="inline-form">
+            <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+            <input type="hidden" name="q" value="{{ search_query }}" />
+            <button type="submit" class="btn btn-ghost btn-inline btn-light-ghost">Выйти</button>
+          </form>
+        {% else %}
+          <span class="user-pill">Гость (только просмотр)</span>
+        {% endif %}
+        <div class="tts-status" id="ttsStatus">Озвучка: готова</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flash-list" role="alert">
+          {% for category, message in messages %}
+            <div class="flash flash-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    {% if not current_user %}
+      <section class="auth-grid">
+        <div class="card auth-card">
+          <h2>Вход в аккаунт</h2>
+          <form action="{{ url_for('login') }}" method="post" novalidate>
+            <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+            <input type="hidden" name="q" value="{{ search_query }}" />
+
+            <div class="field">
+              <label for="role_mode">Тип аккаунта для входа</label>
+              <select id="role_mode" name="role_mode">
+                <option value="user">Обычный пользователь</option>
+                <option value="operator">Оператор</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="login_username">Логин</label>
+              <input
+                id="login_username"
+                type="text"
+                name="login_username"
+                maxlength="40"
+                placeholder="Например: operator или ваш логин"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="login_password">Пароль</label>
+              <input
+                id="login_password"
+                type="password"
+                name="login_password"
+                maxlength="128"
+                placeholder="Введите пароль"
+                required
+              />
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-full">Войти</button>
+          </form>
+        </div>
+
+        <div class="card auth-card">
+          <h2>Регистрация аккаунта</h2>
+          <form action="{{ url_for('register') }}" method="post" id="registerForm" novalidate>
+            <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+            <input type="hidden" name="q" value="{{ search_query }}" />
+
+            <div class="field">
+              <label for="reg_username">Логин</label>
+              <input
+                id="reg_username"
+                type="text"
+                name="reg_username"
+                minlength="3"
+                maxlength="40"
+                placeholder="3–40 символов: латиница, цифры, _ или -"
+                required
+              />
+              <small class="hint">Без пробелов. Регистр учитывается при отображении.</small>
+            </div>
+
+            <div class="field">
+              <label for="reg_role">Роль при регистрации</label>
+              <select id="reg_role" name="reg_role">
+                <option value="user">Обычный пользователь</option>
+                <option value="operator">Оператор</option>
+              </select>
+            </div>
+
+            <div class="field" id="operatorCodeField" style="display: none;">
+              <label for="reg_operator_code">Код доступа оператора</label>
+              <input
+                id="reg_operator_code"
+                type="password"
+                name="reg_operator_code"
+                maxlength="64"
+                placeholder="Введите код оператора (по умолчанию OP2026)"
+              />
+              <small class="hint">Нужен только для регистрации аккаунта оператора.</small>
+            </div>
+
+            <div class="field">
+              <label for="reg_password">Пароль</label>
+              <input
+                id="reg_password"
+                type="password"
+                name="reg_password"
+                minlength="6"
+                maxlength="128"
+                placeholder="Минимум 6 символов"
+                required
+              />
+              <small class="hint" id="passwordHint">Надёжность пароля: не указан</small>
+            </div>
+
+            <div class="field">
+              <label for="reg_password_confirm">Повторите пароль</label>
+              <input
+                id="reg_password_confirm"
+                type="password"
+                name="reg_password_confirm"
+                minlength="6"
+                maxlength="128"
+                placeholder="Повторите пароль"
+                required
+              />
+            </div>
+
+            <button type="submit" class="btn btn-success btn-full">Зарегистрироваться</button>
+          </form>
+        </div>
+      </section>
+    {% endif %}
+
+    <div class="grid">
+      <section class="card form-section">
+        <h2>Подать ориентировку</h2>
+        {% if current_user %}
+          <form
+            action="{{ url_for('create_alert') }}"
+            method="post"
+            enctype="multipart/form-data"
+            novalidate
+          >
+            <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+            <input type="hidden" name="q" value="{{ search_query }}" />
+
+            <div class="field">
+              <label for="location">Город / Район</label>
+              <select id="location" name="location" required>
+                {% for loc in locations %}
+                  <option value="{{ loc }}">{{ loc }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="full_name_age">Имя, фамилия и возраст</label>
+              <input
+                id="full_name_age"
+                type="text"
+                name="full_name_age"
+                maxlength="120"
+                placeholder="Например: Алихан Сериков, 9 лет"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="clothing">Во что одет и приметы</label>
+              <input
+                id="clothing"
+                type="text"
+                name="clothing"
+                maxlength="300"
+                placeholder="Синяя куртка, чёрные джинсы, рюкзак"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="last_seen">Где и когда видели последний раз</label>
+              <input
+                id="last_seen"
+                type="text"
+                name="last_seen"
+                maxlength="250"
+                placeholder="Парк Первого Президента, около 14:30"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="photo">Фотография (PNG, JPG, WEBP, до 5 МБ)</label>
+              <input
+                id="photo"
+                type="file"
+                name="photo"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+              />
+              <small class="hint">Необязательно. Файл проверяется на тип и размер.</small>
+            </div>
+
+            <button type="submit" class="btn btn-danger">Опубликовать сигнал</button>
+          </form>
+        {% else %}
+          <p class="empty-sightings">
+            Чтобы подать ориентировку или отправить отклик, войдите в аккаунт или зарегистрируйтесь выше.
+          </p>
+        {% endif %}
+      </section>
+
+      <section class="feed-section">
+        <div class="card filter-card">
+          <form method="get" action="{{ url_for('index') }}" class="filter-form">
+            <div class="field">
+              <label for="filterLocation">Локация поиска</label>
+              <select id="filterLocation" name="location" onchange="this.form.submit()">
+                <option value="ALL" {% if selected_location == 'ALL' %}selected{% endif %}>
+                  Все районы и города
+                </option>
+                {% for loc in locations %}
+                  <option value="{{ loc }}" {% if selected_location == loc %}selected{% endif %}>
+                    {{ loc }}
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="field search-field">
+              <label for="searchInput">Поиск по тексту</label>
+              <div class="search-row">
+                <input
+                  id="searchInput"
+                  type="text"
+                  name="q"
+                  maxlength="100"
+                  value="{{ search_query }}"
+                  placeholder="Имя, приметы или место..."
+                />
+                <button type="submit" class="btn btn-secondary btn-inline">Найти</button>
+                {% if search_query or selected_location != 'ALL' %}
+                  <a href="{{ url_for('index') }}" class="btn btn-ghost btn-inline">Сброс</a>
+                {% endif %}
+              </div>
+            </div>
+          </form>
+        </div>
+
+        {% if alerts %}
+          <div class="alerts-stack">
+            {% for alert in alerts %}
+              <article class="card alert-card {% if alert.status == 'found' %}is-found{% endif %}">
+                <div class="alert-header">
+                  <div>
+                    <span class="badge {% if alert.status == 'active' %}badge-active{% else %}badge-found{% endif %}">
+                      {% if alert.status == 'active' %}АКТИВНЫЙ ПОИСК{% else %}НАЙДЕН{% endif %}
+                    </span>
+                    <span class="meta-time">Создано: {{ alert.created_at }}</span>
+                    {% if alert.found_at %}
+                      <span class="meta-time">• Закрыто: {{ alert.found_at }}</span>
+                    {% endif %}
+                  </div>
+                  <span class="location-tag">{{ alert.location }}</span>
+                </div>
+
+                <div class="alert-body">
+                  {% if alert.photo_filename %}
+                    <img
+                      src="{{ url_for('static', filename='uploads/' + alert.photo_filename) }}"
+                      alt="Фото: {{ alert.full_name_age }}"
+                      class="alert-photo"
+                    />
+                  {% endif %}
+
+                  <div class="alert-details">
+                    <h3>{{ alert.full_name_age }}</h3>
+                    <p><strong>Одежда и приметы:</strong> {{ alert.clothing }}</p>
+                    <p><strong>Последний раз видели:</strong> {{ alert.last_seen }}</p>
+                  </div>
+                </div>
+
+                <div class="alert-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-inline speak-btn"
+                    data-speech="Внимание! Ориентировка. Район: {{ alert.location }}. {{ alert.full_name_age }}. Приметы и одежда: {{ alert.clothing }}. Последний раз видели: {{ alert.last_seen }}."
+                  >
+                    Озвучить вслух
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-inline stop-speech-btn"
+                    onclick="stopSpeech()"
+                  >
+                    Стоп озвучка
+                  </button>
+
+                  {% if current_user and current_user.role == 'operator' %}
+                    {% if alert.status == 'active' %}
+                      <form
+                        action="{{ url_for('mark_found', raw_id=alert.id) }}"
+                        method="post"
+                        class="inline-form"
+                      >
+                        <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+                        <input type="hidden" name="q" value="{{ search_query }}" />
+                        <button type="submit" class="btn btn-success btn-inline">
+                          Закрыть поиск (Найден)
+                        </button>
+                      </form>
+                    {% endif %}
+
+                    <form
+                      action="{{ url_for('delete_alert', raw_id=alert.id) }}"
+                      method="post"
+                      class="inline-form"
+                      onsubmit="return confirm('Удалить эту ориентировку без возможности восстановления?');"
+                    >
+                      <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+                      <input type="hidden" name="q" value="{{ search_query }}" />
+                      <button type="submit" class="btn btn-ghost btn-inline">Удалить</button>
+                    </form>
+                  {% endif %}
+                </div>
+
+                <div class="sightings-box">
+                  <h4>Свидетельства и отклики ({{ alert.sightings|length }})</h4>
+
+                  {% if alert.sightings %}
+                    <ul class="sightings-list">
+                      {% for s in alert.sightings %}
+                        <li>
+                          <span class="sighting-time">[{{ s.created_at }}]</span>
+                          <span>{{ s.note }}</span>
+                        </li>
+                      {% endfor %}
+                    </ul>
+                  {% else %}
+                    <p class="empty-sightings">Откликов пока нет.</p>
+                  {% endif %}
+
+                  {% if alert.status == 'active' and current_user %}
+                    <form
+                      action="{{ url_for('add_sighting', raw_id=alert.id) }}"
+                      method="post"
+                      class="sighting-form"
+                      novalidate
+                    >
+                      <input type="hidden" name="filter_location" value="{{ selected_location }}" />
+                      <input type="hidden" name="q" value="{{ search_query }}" />
+                      <input
+                        type="text"
+                        name="note"
+                        maxlength="300"
+                        placeholder="Я видел(а) — укажите место, время и детали..."
+                        required
+                      />
+                      <button type="submit" class="btn btn-primary btn-inline">Отправить</button>
+                    </form>
+                  {% endif %}
+                </div>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="card empty-state">
+            <p>Активных или подходящих ориентировок по выбранным условиям пока нет.</p>
+          </div>
+        {% endif %}
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const regRoleEl = document.getElementById("reg_role");
+    const operatorCodeFieldEl = document.getElementById("operatorCodeField");
+    const regPasswordEl = document.getElementById("reg_password");
+    const passwordHintEl = document.getElementById("passwordHint");
+
+    if (regRoleEl && operatorCodeFieldEl) {
+      const toggleOperatorCode = () => {
+        operatorCodeFieldEl.style.display = regRoleEl.value === "operator" ? "flex" : "none";
+      };
+      regRoleEl.addEventListener("change", toggleOperatorCode);
+      toggleOperatorCode();
+    }
+
+    if (regPasswordEl && passwordHintEl) {
+      regPasswordEl.addEventListener("input", () => {
+        const val = regPasswordEl.value;
+        if (!val) {
+          passwordHintEl.textContent = "Надёжность пароля: не указан";
+          return;
+        }
+        let score = 0;
+        if (val.length >= 6) score++;
+        if (val.length >= 10) score++;
+        if (/[A-ZА-ЯЁ]/.test(val) && /[a-zа-яё]/.test(val)) score++;
+        if (/\d/.test(val) || /[^A-Za-zА-Яа-яЁё0-9]/.test(val)) score++;
+
+        const labels = ["слабый", "средний", "хороший", "надёжный", "высокий"];
+        passwordHintEl.textContent = "Надёжность пароля: " + labels[Math.min(score, labels.length - 1)];
+      });
+    }
+
+    const ttsStatusEl = document.getElementById("ttsStatus");
+
+    function updateTtsStatus(text) {
+      if (ttsStatusEl) {
+        ttsStatusEl.textContent = text;
+      }
+    }
+
+    function stopSpeech() {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        updateTtsStatus("Озвучка: остановлена");
+      }
+    }
+
+    if (!("speechSynthesis" in window)) {
+      updateTtsStatus("Озвучка: не поддерживается браузером");
+    }
+
+    document.querySelectorAll(".speak-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!("speechSynthesis" in window)) {
+          alert("Ваш браузер не поддерживает синтез речи (SpeechSynthesis).");
+          return;
+        }
+
+        const text = btn.getAttribute("data-speech") || "";
+        window.speechSynthesis.cancel();
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "ru-RU";
+        utterance.rate = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        const ruVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("ru"));
+        if (ruVoice) {
+          utterance.voice = ruVoice;
+        }
+
+        utterance.onstart = () => updateTtsStatus("Озвучка: воспроизводится...");
+        utterance.onend = () => updateTtsStatus("Озвучка: готова");
+        utterance.onerror = () => updateTtsStatus("Озвучка: ошибка воспроизведения");
+
+        window.speechSynthesis.speak(utterance);
+      });
+    });
+
+    window.addEventListener("beforeunload", () => {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
+  </script>
+</body>
+</html>
